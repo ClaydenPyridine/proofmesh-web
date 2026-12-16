@@ -87,6 +87,7 @@ export class ApiClient {
         headers,
         method: 'GET',
         cache: 'no-store',
+        credentials: 'include',
         redirect: 'error',
         signal: controller.signal,
       });
@@ -123,6 +124,7 @@ export class ApiClient {
       method: 'POST',
       headers,
       body: JSON.stringify(data ?? {}),
+      credentials: 'include',
       redirect: 'error',
       signal: options.signal,
     });

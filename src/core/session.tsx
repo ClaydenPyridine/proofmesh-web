@@ -168,49 +168,81 @@ export function canApproveProposals(health: HostHealth | null | undefined): bool
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
+  const initialInjected = injectedConfig().bootstrap;
+  const initialBootstrap: BootstrapResponse = {
+    ...BOOTSTRAP_DEFAULTS,
+    ...(initialInjected || {}),
+  };
   const [token, setTokenState] = useState<string>(() => {
     /* An injected GitHub session supersedes a leftover member token on the
        very first render (#66); waiting for applyBootstrap would flash token UI. */
-    if (injectedConfig().bootstrap?.github_username) {
+    if (initialBootstrap.github_username) {
       writeStoredToken('');
       return '';
     }
     return readStoredToken();
   });
   const [authEpoch, setAuthEpoch] = useState(0);
-  const [bootstrap, setBootstrap] = useState<BootstrapResponse>(() => ({
-    ...BOOTSTRAP_DEFAULTS,
-    ...(injectedConfig().bootstrap || {}),
-  }));
-  const [bootstrapReady, setBootstrapReady] = useState(Boolean(injectedConfig().bootstrap));
+  const [bootstrap, setBootstrap] = useState<BootstrapResponse>(initialBootstrap);
+  const [bootstrapReady, setBootstrapReady] = useState(Boolean(initialInjected));
 
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const identityRef = useRef<{ user: string | null; bound: boolean } | null>(
+    initialInjected
+      ? { user: initialBootstrap.github_username ?? null, bound: Boolean(initialBootstrap.github_bound) }
+      : null,
+  );
+  const bootstrapSeqRef = useRef(0);
 
   /* 401 on a stored token keeps the token so the visitor sees the error. */
   const client = useMemo(() => new ApiClient(() => tokenRef.current), []);
 
-  const applyBootstrap = useCallback((resolved: BootstrapResponse) => {
-    setBootstrap(resolved);
-    /* A GitHub session supersedes any stored member token. */
-    if (resolved.github_username) {
-      writeStoredToken('');
-      tokenRef.current = '';
-      setTokenState('');
-    }
-  }, []);
+  const applyBootstrap = useCallback(
+    (resolved: BootstrapResponse) => {
+      const next = {
+        user: resolved.github_username ?? null,
+        bound: Boolean(resolved.github_bound),
+      };
+      const prev = identityRef.current;
+      identityRef.current = next;
+      setBootstrap(resolved);
+      /* A GitHub session supersedes any stored member token. */
+      if (resolved.github_username) {
+        writeStoredToken('');
+        tokenRef.current = '';
+        setTokenState('');
+      }
+      if (prev !== null) {
+        if (prev.user !== next.user || prev.bound !== next.bound) {
+          client.invalidate();
+        }
+        /* Only bump authEpoch when the GitHub principal itself changes; binding the
+           same user flips `connected` in place without resetting AccountPage state. */
+        if (prev.user !== next.user) {
+          setAuthEpoch((epoch) => epoch + 1);
+        }
+      }
+    },
+    [client],
+  );
 
   useEffect(() => {
     let cancelled = false;
+    const seq = ++bootstrapSeqRef.current;
     resolveBootstrap(client)
       .then((resolved) => {
-        if (!cancelled) applyBootstrap(resolved);
+        if (!cancelled && seq === bootstrapSeqRef.current) {
+          applyBootstrap(resolved);
+        }
       })
       .catch(() => {
         /* resolveBootstrap only rejects on programming errors; keep defaults. */
       })
       .finally(() => {
-        if (!cancelled) setBootstrapReady(true);
+        if (!cancelled && seq === bootstrapSeqRef.current) {
+          setBootstrapReady(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -218,7 +250,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [client, applyBootstrap]);
 
   const refreshBootstrap = useCallback(async () => {
-    applyBootstrap(await resolveBootstrap(client));
+    const seq = ++bootstrapSeqRef.current;
+    const resolved = await resolveBootstrap(client);
+    if (seq === bootstrapSeqRef.current) {
+      applyBootstrap(resolved);
+      setBootstrapReady(true);
+    }
   }, [client, applyBootstrap]);
 
   const setToken = useCallback(

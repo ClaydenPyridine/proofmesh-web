@@ -20,6 +20,7 @@ describe('ApiClient', () => {
     await expect(api.get('/api/health')).resolves.toEqual({ ok: true });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer secret');
+    expect(init.credentials).toBe('include');
     expect(init.redirect).toBe('error');
   });
 
@@ -74,6 +75,7 @@ describe('ApiClient', () => {
     await api.post('/api/tasks/x/policy', { priority: 5 });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
     expect(init.signal).toBeUndefined();
     expect(init.body).toBe('{"priority":5}');
   });
