@@ -9,7 +9,7 @@
  *  - Non-2xx bodies are `{"error": string}` plus optional `reload_status`.
  */
 
-import { GET_TIMEOUT_MS, apiBase } from './config';
+import { GET_TIMEOUT_MS, apiBase, apiCredentials } from './config';
 
 export interface ApiErrorOptions {
   status: number;
@@ -48,6 +48,8 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** Skip the ETag cache entry for this read. */
   noCache?: boolean;
+  /** Skip attaching the Authorization Bearer header (e.g. cookie-only session probes). */
+  omitAuth?: boolean;
 }
 
 type CacheEntry = { etag: string; value: unknown };
@@ -59,6 +61,7 @@ export class ApiClient {
     private readonly readToken: () => string,
     private readonly onUnauthorized?: () => void,
     private readonly base: () => string = apiBase,
+    private readonly credentials: () => RequestCredentials = apiCredentials,
   ) {}
 
   /** Drop every cached read; called when the credential changes. */
@@ -67,9 +70,9 @@ export class ApiClient {
   }
 
   async get<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { signal, timeoutMs = GET_TIMEOUT_MS, noCache } = options;
+    const { signal, timeoutMs = GET_TIMEOUT_MS, noCache, omitAuth } = options;
     const headers: Record<string, string> = {};
-    const token = this.readToken();
+    const token = omitAuth ? '' : this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     const cached = noCache ? undefined : this.cache.get(path);
     if (cached) headers['If-None-Match'] = cached.etag;
@@ -87,7 +90,7 @@ export class ApiClient {
         headers,
         method: 'GET',
         cache: 'no-store',
-        credentials: 'include',
+        credentials: this.credentials(),
         redirect: 'error',
         signal: controller.signal,
       });
@@ -118,13 +121,13 @@ export class ApiClient {
 
   async post<T>(path: string, data: unknown = {}, options: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const token = this.readToken();
+    const token = options.omitAuth ? '' : this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(this.base() + path, {
       method: 'POST',
       headers,
       body: JSON.stringify(data ?? {}),
-      credentials: 'include',
+      credentials: this.credentials(),
       redirect: 'error',
       signal: options.signal,
     });

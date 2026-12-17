@@ -20,7 +20,7 @@ describe('ApiClient', () => {
     await expect(api.get('/api/health')).resolves.toEqual({ ok: true });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer secret');
-    expect(init.credentials).toBe('include');
+    expect(init.credentials).toBe('same-origin');
     expect(init.redirect).toBe('error');
   });
 
@@ -75,7 +75,7 @@ describe('ApiClient', () => {
     await api.post('/api/tasks/x/policy', { priority: 5 });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.method).toBe('POST');
-    expect(init.credentials).toBe('include');
+    expect(init.credentials).toBe('same-origin');
     expect(init.signal).toBeUndefined();
     expect(init.body).toBe('{"priority":5}');
   });
@@ -89,6 +89,20 @@ describe('ApiClient', () => {
     );
     const api = new ApiClient(() => '', undefined, () => '');
     await expect(api.get('/api/health')).rejects.toThrow('请求超时，请检查网络或 Host 状态');
+  });
+
+  it('sends include credentials only when explicitly opted in and omits Authorization when omitAuth is set', async () => {
+    const fetchMock = vi.fn(async () => respond(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => 'secret', undefined, () => 'https://api.example', () => 'include');
+    await api.get('/auth/github/session', { omitAuth: true });
+    await api.post('/api/tasks', { a: 1 });
+    const [, getInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [, postInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((getInit.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(getInit.credentials).toBe('include');
+    expect((postInit.headers as Record<string, string>).Authorization).toBe('Bearer secret');
+    expect(postInit.credentials).toBe('include');
   });
 });
 

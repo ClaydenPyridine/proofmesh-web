@@ -205,6 +205,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         bound: Boolean(resolved.github_bound),
       };
       const prev = identityRef.current;
+      const hadToken = Boolean(tokenRef.current);
+      const replacedToken = hadToken && Boolean(resolved.github_username);
       identityRef.current = next;
       setBootstrap(resolved);
       /* A GitHub session supersedes any stored member token. */
@@ -213,7 +215,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         tokenRef.current = '';
         setTokenState('');
       }
-      if (prev !== null) {
+      if (replacedToken) {
+        client.invalidate();
+        setAuthEpoch((epoch) => epoch + 1);
+      } else if (prev !== null) {
         if (prev.user !== next.user || prev.bound !== next.bound) {
           client.invalidate();
         }

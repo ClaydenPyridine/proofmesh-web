@@ -200,7 +200,7 @@ export const paths = {
 } as const;
 
 export interface Reader {
-  get<T>(path: string, options?: { signal?: AbortSignal; noCache?: boolean }): Promise<T>;
+  get<T>(path: string, options?: { signal?: AbortSignal; noCache?: boolean; omitAuth?: boolean }): Promise<T>;
 }
 
 export interface Writer {
@@ -216,7 +216,7 @@ export const reads = {
   health: (api: Reader) => api.get<HostHealth>(paths.health()),
   joinPolicy: (api: Reader, signal?: Signal) =>
     api.get<{ open_registration: boolean }>(paths.githubJoin(), { signal }),
-  githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession()),
+  githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession(), { omitAuth: true }),
 
   /* public & observability */
   clusterLive: (api: Reader, publicView: boolean, signal?: Signal, view: LiveView = 'full') =>

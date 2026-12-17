@@ -11,6 +11,8 @@ import type { BootstrapResponse } from './types';
 export interface InjectedConfig {
   /** Absolute Host base, e.g. "https://host.example/team". Defaults to same origin. */
   api_base?: string;
+  /** Opt in to sending cookies on cross-origin `api_base` requests (requires explicit CORS). */
+  api_credentials?: 'same-origin' | 'include';
   /** Pre-resolved bootstrap payload (skips network probing). */
   bootstrap?: Partial<BootstrapResponse>;
 }
@@ -28,6 +30,12 @@ export function injectedConfig(): InjectedConfig {
 /** Base for REST calls. Empty string means "same origin". */
 export function apiBase(): string {
   return (injectedConfig().api_base || import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
+}
+
+/** Fetch credentials mode; defaults to same-origin so wildcard CORS stays usable. */
+export function apiCredentials(): RequestCredentials {
+  const mode = injectedConfig().api_credentials || import.meta.env.VITE_API_CREDENTIALS;
+  return mode === 'include' ? 'include' : 'same-origin';
 }
 
 /** Stable localStorage key for the member token, scoped per Host. */

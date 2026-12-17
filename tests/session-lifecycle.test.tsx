@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SessionProvider, useSession } from '../src/core/session';
+import { tokenStorageKey } from '../src/api/config';
+import { SessionProvider, useSession, writeStoredToken } from '../src/core/session';
 import { mockHost } from './helpers';
 
 function SessionProbe({ onSession }: { onSession: (s: ReturnType<typeof useSession>) => void }) {
@@ -157,5 +158,63 @@ describe('SessionProvider lifecycle hardening', () => {
 
     expect(screen.getByTestId('user')).toHaveTextContent('fresh-user');
     expect(screen.getByTestId('bound')).toHaveTextContent('true');
+  });
+
+  it('omits stale Bearer on /auth/github/session fallback and bumps authEpoch when replacing a stored token', async () => {
+    writeStoredToken('stale-token-a');
+    let latest!: ReturnType<typeof useSession>;
+    let sessionProbeAuth: string | undefined = 'not-called';
+    let resolveSession!: (res: Response) => void;
+    let healthCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (url.endsWith('/api/web/bootstrap')) {
+        return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+      }
+      if (url.endsWith('/api/runtime')) {
+        return new Response(JSON.stringify({ github_login: true }), { status: 200 });
+      }
+      if (url.endsWith('/auth/github/session')) {
+        sessionProbeAuth = auth;
+        return new Promise<Response>((resolve) => {
+          resolveSession = resolve;
+        });
+      }
+      if (url.endsWith('/api/health')) {
+        healthCalls += 1;
+        const body = auth === 'Bearer stale-token-a'
+          ? { ok: true, role: 'admin', roles: ['admin'], member_id: 'alice' }
+          : { ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <SessionProvider>
+        <SessionProbe onSession={(s) => (latest = s)} />
+      </SessionProvider>,
+    );
+
+    // Wait for initial token-based health check (alice/admin) and fallback probe to start
+    await waitFor(() => expect(healthCalls).toBe(1));
+    await waitFor(() => expect(sessionProbeAuth).toBeUndefined());
+    expect(latest.memberId).toBe('alice');
+    expect(latest.isAdmin).toBe(true);
+
+    // Resolve GitHub session for bob (prover): must drop token A, bump epoch, refetch health as bob
+    await act(async () => {
+      resolveSession(new Response(JSON.stringify({ login: 'bob-gh', bound: true }), { status: 200 }));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('ready')).toHaveTextContent('true'));
+    expect(screen.getByTestId('user')).toHaveTextContent('bob-gh');
+    expect(screen.getByTestId('epoch')).toHaveTextContent('1');
+    expect(localStorage.getItem(tokenStorageKey())).toBeNull();
+    await waitFor(() => expect(latest.memberId).toBe('bob'));
+    expect(latest.isAdmin).toBe(false);
   });
 });
